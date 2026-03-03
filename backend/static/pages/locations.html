@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Æther — Locations</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+<div class="sky-bg"></div><div class="aurora"></div>
+<nav class="navbar">
+  <div class="navbar-inner">
+    <a href="/" class="logo">Æther<span>.</span></a>
+    <div class="nav-links">
+      <a href="/" class="nav-link">🏠 Dashboard</a>
+      <a href="/pages/locations.html" class="nav-link active">📍 Locations</a>
+      <a href="/pages/history.html"   class="nav-link">📊 History</a>
+      <a href="/pages/alerts.html"    class="nav-link">🔔 Alerts</a>
+    </div>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <span class="nav-user"></span>
+      <button class="btn-logout" id="btn-logout">Logout</button>
+    </div>
+  </div>
+</nav>
+
+<div class="app-layout fade-in">
+  <div class="page-title">📍 Saved Locations</div>
+  <div class="page-sub">Stored in the <strong>locations</strong> table of weather.db</div>
+
+  <!-- Add form -->
+  <div class="glass-card" style="margin-bottom:2rem">
+    <div class="section-label">Add New Location</div>
+    <div id="form-msg" class="alert-box" style="display:none"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:.75rem;align-items:flex-end">
+      <div><label class="form-label">City *</label>     <input type="text" id="f-city"    placeholder="Mumbai"/></div>
+      <div><label class="form-label">Country</label>    <input type="text" id="f-country" placeholder="India"/></div>
+      <div><label class="form-label">Latitude *</label> <input type="text" id="f-lat"     placeholder="19.0760"/></div>
+      <div><label class="form-label">Longitude *</label><input type="text" id="f-lon"     placeholder="72.8777"/></div>
+      <button class="btn" id="btn-add" style="height:44px;margin-top:auto">Add</button>
+    </div>
+  </div>
+
+  <div id="loading-row" class="loading-row"><div class="spinner"></div> Loading…</div>
+  <div id="list"></div>
+</div>
+
+<script src="/js/utils.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async ()=>{
+  if (!Auth.requireAuth()) return;
+  initNav();
+  el('btn-add').onclick = addLoc;
+  await load();
+});
+
+async function load() {
+  show('loading-row');
+  const res = await API.get('/locations');
+  hide('loading-row');
+  if (!res||!res.ok) return;
+  render(await res.json());
+}
+
+function render(locs) {
+  if (!locs.length) {
+    el('list').innerHTML = `<div class="empty-state"><div class="empty-icon">🗺️</div><div class="empty-title">No saved locations yet</div><div class="empty-sub">Add a city above.</div></div>`;
+    return;
+  }
+  el('list').innerHTML = [...locs].sort((a,b)=>b.is_favourite-a.is_favourite).map(l=>`
+    <div class="location-row ${l.is_favourite?'fav':''}" id="loc-${l.id}">
+      <div class="location-info">
+        <span style="font-size:1.5rem">${l.is_favourite?'⭐':'📍'}</span>
+        <div>
+          <div style="font-family:Syne,sans-serif;font-weight:700;font-size:1rem;color:white">${l.city}${l.country?', '+l.country:''}</div>
+          <div style="font-size:.65rem;color:var(--muted);margin-top:2px">Lat:${l.lat?.toFixed(4)} · Lon:${l.lon?.toFixed(4)} · Added:${new Date(l.added_at).toLocaleDateString()} · DB id:${l.id}</div>
+        </div>
+      </div>
+      <div class="location-actions">
+        <button class="btn btn-ghost btn-sm" onclick="viewWeather('${l.city}')">🌤️ View</button>
+        <button class="btn btn-warn  btn-sm" onclick="toggleFav(${l.id})">${l.is_favourite?'★ Unfav':'☆ Fav'}</button>
+        <button class="btn btn-danger btn-sm" onclick="del(${l.id})">✕ Remove</button>
+      </div>
+    </div>`).join('');
+}
+
+async function addLoc() {
+  hideMsg('form-msg');
+  const city=el('f-city').value.trim(), country=el('f-country').value.trim();
+  const lat=parseFloat(el('f-lat').value), lon=parseFloat(el('f-lon').value);
+  if (!city||isNaN(lat)||isNaN(lon)) { showMsg('form-msg','❌ City, Latitude and Longitude are required'); return; }
+  const res = await API.post('/locations',{city,country,country_code:'',lat,lon});
+  if (!res) return;
+  if (res.status===409) { showMsg('form-msg','❌ Location already saved'); return; }
+  if (!res.ok) { showMsg('form-msg','❌ Failed to add'); return; }
+  showMsg('form-msg','✅ Location saved to database!','success');
+  el('f-city').value=el('f-country').value=el('f-lat').value=el('f-lon').value='';
+  setTimeout(()=>hideMsg('form-msg'),3000);
+  await load();
+}
+async function toggleFav(id) { const r=await API.patch(`/locations/${id}/favourite`); if(r&&r.ok) await load(); }
+async function del(id)        { if(!confirm('Remove?'))return; const r=await API.delete(`/locations/${id}`); if(r&&r.ok) await load(); }
+function viewWeather(city)    { window.location.href=`/?city=${encodeURIComponent(city)}`; }
+</script>
+</body>
+</html>

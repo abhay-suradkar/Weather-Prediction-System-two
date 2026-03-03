@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Æther — Sign In</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+<div class="auth-page">
+  <div class="auth-box fade-in">
+    <div class="auth-logo">
+      <div class="logo-big">Æther<span>.</span></div>
+      <p>Weather Prediction System</p>
+    </div>
+    <div class="auth-card">
+      <div class="auth-title">Welcome back</div>
+      <div class="auth-sub">Sign in to your account</div>
+      <div id="msg" class="alert-box alert-error" style="display:none"></div>
+      <div class="form-group">
+        <label class="form-label">Email</label>
+        <input type="email" id="email" placeholder="your@email.com"/>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <input type="password" id="password" placeholder="••••••••"/>
+      </div>
+      <button class="btn" id="btn-login" style="width:100%;margin-top:.5rem">Sign In</button>
+      <div class="auth-footer">Don't have an account? <a href="/pages/register.html">Register</a></div>
+    </div>
+  </div>
+</div>
+<script src="/js/utils.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  Auth.redirectIfLogged();
+  const doLogin = async () => {
+    hideMsg('msg');
+    const email = el('email').value.trim(), pw = el('password').value;
+    if (!email||!pw) { showMsg('msg','❌ All fields required'); return; }
+    el('btn-login').textContent = 'Signing in…'; el('btn-login').disabled = true;
+    const res = await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pw})});
+    const d = await res.json();
+    if (!res.ok) { showMsg('msg','❌ '+(d.detail||'Login failed')); el('btn-login').textContent='Sign In'; el('btn-login').disabled=false; return; }
+    Auth.setSession(d.token, d.user);
+    window.location.href = '/';
+  };
+  el('btn-login').onclick = doLogin;
+  el('password').addEventListener('keydown', e => { if(e.key==='Enter') doLogin(); });
+});
+</script>
+</body>
+</html>

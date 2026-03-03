@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Æther — History</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+<div class="sky-bg"></div><div class="aurora"></div>
+<nav class="navbar">
+  <div class="navbar-inner">
+    <a href="/" class="logo">Æther<span>.</span></a>
+    <div class="nav-links">
+      <a href="/" class="nav-link">🏠 Dashboard</a>
+      <a href="/pages/locations.html" class="nav-link">📍 Locations</a>
+      <a href="/pages/history.html"   class="nav-link active">📊 History</a>
+      <a href="/pages/alerts.html"    class="nav-link">🔔 Alerts</a>
+    </div>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <span class="nav-user"></span>
+      <button class="btn-logout" id="btn-logout">Logout</button>
+    </div>
+  </div>
+</nav>
+
+<div class="app-layout fade-in">
+  <div class="page-title">📊 Weather History</div>
+  <div class="page-sub">Real snapshots stored in the <strong>weather_history</strong> table of weather.db — recorded every time you fetch a city.</div>
+
+  <div class="search-bar" style="margin-bottom:2rem">
+    <div class="input-wrap" style="flex:1">
+      <span class="input-icon">⌕</span>
+      <input type="text" id="city-input" placeholder="Enter city name to view its history…"/>
+    </div>
+    <button class="btn" id="btn-load">Load History</button>
+  </div>
+
+  <div id="loading-row" class="loading-row" style="display:none"><div class="spinner"></div> Loading…</div>
+  <div id="content"></div>
+
+  <div id="empty-state" class="empty-state">
+    <div class="empty-icon">📈</div>
+    <div class="empty-title">No history yet</div>
+    <div class="empty-sub">Search a city on the Dashboard first.<br>Each fetch saves a row to weather_history in weather.db.</div>
+  </div>
+</div>
+
+<script src="/js/utils.js"></script>
+<script>
+let useFahrenheit = false;
+
+document.addEventListener('DOMContentLoaded', async ()=>{
+  if (!Auth.requireAuth()) return;
+  initNav();
+  el('btn-load').onclick = ()=>{ const c=el('city-input').value.trim(); if(c) loadHistory(c); };
+  el('city-input').addEventListener('keydown',e=>{ if(e.key==='Enter') el('btn-load').click(); });
+
+  // auto-load last searched city
+  const res = await API.get('/user/search-history');
+  if (res?.ok) {
+    const h = await res.json();
+    const last = h.find(x=>x.result_found);
+    if (last) { el('city-input').value=last.city; loadHistory(last.city); }
+  }
+});
+
+async function loadHistory(city) {
+  show('loading-row'); hide('empty-state'); setHTML('content','');
+  const res = await API.get(`/weather/history/${encodeURIComponent(city)}`);
+  hide('loading-row');
+  if (!res||!res.ok||!(await res.clone().json()).length) { show('empty-state'); return; }
+  const rows = await res.json();
+  if (!rows.length) { show('empty-state'); return; }
+  renderHistory(rows, city);
+}
+
+function renderHistory(rows, city) {
+  const ul=unitLabel(useFahrenheit), t=c=>toUnit(c,useFahrenheit);
+  const temps=rows.map(r=>r.temperature);
+  const avg=(temps.reduce((a,b)=>a+b,0)/temps.length);
+  const max=Math.max(...temps), min=Math.min(...temps);
+  const avgHum=Math.round(rows.reduce((a,b)=>a+b.humidity,0)/rows.length);
+
+  el('content').innerHTML=`
+  <div class="metrics-row" style="margin-bottom:2rem">
+    ${[['🌡️','Avg Temp',t(avg)+ul,'All records'],['🔥','Max Temp',t(max)+ul,'Highest recorded'],
+       ['🧊','Min Temp',t(min)+ul,'Lowest recorded'],['💧','Avg Humidity',avgHum+'%','Average']
+      ].map(([e,l,v,d])=>`<div class="metric-card"><div class="metric-emoji">${e}</div><div class="metric-label">${l}</div><div class="metric-val">${v}</div><div class="metric-desc">${d}</div></div>`).join('')}
+  </div>
+  <div class="glass-card" style="overflow-x:auto">
+    <div class="section-label">${rows.length} rows from weather_history table — city: ${city}</div>
+    <table>
+      <thead><tr>
+        <th>ID</th><th>Date &amp; Time</th><th>City</th><th>Temp</th>
+        <th>Feels Like</th><th>Humidity</th><th>Wind</th><th>Condition</th><th>Pressure</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map(r=>`<tr>
+          <td style="color:var(--rain);font-weight:700">#${r.id}</td>
+          <td style="color:var(--muted);white-space:nowrap">${new Date(r.recorded_at).toLocaleString()}</td>
+          <td style="font-family:Syne,sans-serif;font-weight:600;color:white">${r.city}, ${r.country}</td>
+          <td style="color:var(--warm);font-weight:700;font-family:Syne,sans-serif">${t(r.temperature)}${ul}</td>
+          <td style="color:var(--muted)">${t(r.feels_like)}${ul}</td>
+          <td style="color:var(--accent)">${r.humidity}%</td>
+          <td style="color:var(--muted)">${Math.round(r.wind_speed*3.6)} km/h</td>
+          <td style="text-transform:capitalize">${r.condition}</td>
+          <td style="color:var(--muted)">${r.pressure} hPa</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>`;
+  show('content');
+}
+</script>
+</body>
+</html>

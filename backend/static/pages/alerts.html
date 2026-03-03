@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Æther — Alerts</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+<div class="sky-bg"></div><div class="aurora"></div>
+<nav class="navbar">
+  <div class="navbar-inner">
+    <a href="/" class="logo">Æther<span>.</span></a>
+    <div class="nav-links">
+      <a href="/" class="nav-link">🏠 Dashboard</a>
+      <a href="/pages/locations.html" class="nav-link">📍 Locations</a>
+      <a href="/pages/history.html"   class="nav-link">📊 History</a>
+      <a href="/pages/alerts.html"    class="nav-link active">🔔 Alerts</a>
+    </div>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <span class="nav-user"></span>
+      <button class="btn-logout" id="btn-logout">Logout</button>
+    </div>
+  </div>
+</nav>
+
+<div class="app-layout fade-in">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:1rem;margin-bottom:2rem">
+    <div>
+      <div class="page-title">
+        🔔 Weather Alerts
+        <span id="badge" style="display:none;margin-left:.75rem;background:var(--danger);color:white;border-radius:20px;padding:.2rem .6rem;font-size:.75rem;vertical-align:middle"></span>
+      </div>
+      <div class="page-sub">Auto-detected severe weather events — stored in <strong>alerts_log</strong> table of weather.db</div>
+    </div>
+    <button class="btn btn-ghost" id="btn-all" style="display:none">✓ Mark all read</button>
+  </div>
+
+  <div id="loading-row" class="loading-row"><div class="spinner"></div> Loading alerts…</div>
+  <div id="list"></div>
+</div>
+
+<script src="/js/utils.js"></script>
+<script>
+let alerts = [];
+
+document.addEventListener('DOMContentLoaded', async ()=>{
+  if (!Auth.requireAuth()) return;
+  initNav();
+  el('btn-all').onclick = markAllRead;
+  await load();
+});
+
+async function load() {
+  show('loading-row');
+  const res = await API.get('/user/alerts');
+  hide('loading-row');
+  if (!res||!res.ok) return;
+  alerts = await res.json();
+  render();
+}
+
+function render() {
+  const unread = alerts.filter(a=>!a.is_read).length;
+  if (unread) { setText('badge', unread+' new'); show('badge'); show('btn-all'); }
+  else        { hide('badge'); hide('btn-all'); }
+
+  if (!alerts.length) {
+    el('list').innerHTML=`<div class="empty-state"><div class="empty-icon">✅</div><div class="empty-title">No alerts</div><div class="empty-sub">Alerts are auto-logged when you search cities with extreme weather.<br>(storm / heat ≥35°C / freeze ≤0°C / wind ≥60 km/h / tornado)</div></div>`;
+    return;
+  }
+
+  const icons = {storm:'⛈️',heat:'🔥',freeze:'🧊',wind:'🌪️',tornado:'🌀'};
+  el('list').innerHTML = alerts.map(a=>{
+    const col = sevColor(a.severity);
+    return `<div class="alert-row ${a.is_read?'read':'unread'}" style="border-left-color:${col}">
+      <div style="display:flex;align-items:center;gap:1rem;flex:1;min-width:0">
+        <span style="font-size:1.8rem;flex-shrink:0">${icons[a.alert_type]||'⚠️'}</span>
+        <div style="min-width:0">
+          <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-bottom:4px">
+            <span style="font-family:Syne,sans-serif;font-weight:700;color:white">${a.city}${a.country?', '+a.country:''}</span>
+            <span class="severity-badge" style="background:${col}22;color:${col}">${a.severity}</span>
+            <span style="font-size:.6rem;color:var(--muted)">DB id:#${a.id}</span>
+          </div>
+          <div style="font-size:.82rem;margin-bottom:4px">${a.message}</div>
+          <div style="font-size:.65rem;color:var(--muted)">${new Date(a.logged_at).toLocaleString()}</div>
+        </div>
+      </div>
+      ${!a.is_read?`<button class="btn btn-success btn-sm" onclick="markRead(${a.id})" style="flex-shrink:0">✓ Read</button>`:''}
+    </div>`;
+  }).join('');
+}
+
+async function markRead(id)   { await API.patch(`/user/alerts/${id}/read`); alerts=alerts.map(a=>a.id===id?{...a,is_read:1}:a); render(); }
+async function markAllRead()  { await API.patch('/user/alerts/read-all');   alerts=alerts.map(a=>({...a,is_read:1})); render(); }
+</script>
+</body>
+</html>

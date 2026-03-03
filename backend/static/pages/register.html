@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Æther — Register</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+<div class="auth-page">
+  <div class="auth-box fade-in">
+    <div class="auth-logo">
+      <div class="logo-big">Æther<span>.</span></div>
+      <p>Weather Prediction System</p>
+    </div>
+    <div class="auth-card">
+      <div class="auth-title">Create account</div>
+      <div class="auth-sub">Join Æther Weather today</div>
+      <div id="msg" class="alert-box alert-error" style="display:none"></div>
+      <div class="form-group"><label class="form-label">Username</label><input type="text"     id="username" placeholder="johndoe"/></div>
+      <div class="form-group"><label class="form-label">Email</label>   <input type="email"    id="email"    placeholder="your@email.com"/></div>
+      <div class="form-group"><label class="form-label">Password (min 6 chars)</label><input type="password" id="password" placeholder="••••••••"/></div>
+      <button class="btn" id="btn-reg" style="width:100%;margin-top:.5rem">Create Account</button>
+      <div class="auth-footer">Already have an account? <a href="/pages/login.html">Sign in</a></div>
+    </div>
+  </div>
+</div>
+<script src="/js/utils.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  Auth.redirectIfLogged();
+  const doReg = async () => {
+    hideMsg('msg');
+    const username=el('username').value.trim(), email=el('email').value.trim(), password=el('password').value;
+    if (!username||!email||!password) { showMsg('msg','❌ All fields required'); return; }
+    if (password.length<6) { showMsg('msg','❌ Password must be at least 6 characters'); return; }
+    el('btn-reg').textContent='Creating…'; el('btn-reg').disabled=true;
+    const res = await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,email,password})});
+    const d = await res.json();
+    if (!res.ok) { showMsg('msg','❌ '+(d.detail||'Registration failed')); el('btn-reg').textContent='Create Account'; el('btn-reg').disabled=false; return; }
+    Auth.setSession(d.token,d.user);
+    window.location.href='/';
+  };
+  el('btn-reg').onclick=doReg;
+  el('password').addEventListener('keydown',e=>{if(e.key==='Enter')doReg();});
+});
+</script>
+</body>
+</html>

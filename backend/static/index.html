@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Æther — Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+<div class="sky-bg"></div>
+<div class="aurora"></div>
+
+<!-- ── Navbar ──────────────────────────────────────────────────── -->
+<nav class="navbar">
+  <div class="navbar-inner">
+    <a href="/" class="logo">Æther<span>.</span></a>
+    <div class="nav-links">
+      <a href="/"                   class="nav-link active">🏠 Dashboard</a>
+      <a href="/pages/locations.html" class="nav-link">📍 Locations</a>
+      <a href="/pages/history.html"   class="nav-link">📊 History</a>
+      <a href="/pages/alerts.html"    class="nav-link">🔔 Alerts</a>
+    </div>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <span class="nav-user"></span>
+      <button class="btn-logout" id="btn-logout">Logout</button>
+    </div>
+  </div>
+</nav>
+
+<!-- ── Main ────────────────────────────────────────────────────── -->
+<div class="app-layout fade-in">
+
+  <div style="margin-bottom:2rem">
+    <div class="page-title" id="greeting">Welcome 👋</div>
+    <div class="page-sub"   id="today-date"></div>
+  </div>
+
+  <!-- DB info banner -->
+  <!-- <div class="db-banner">
+    💾 &nbsp;Database: <strong id="db-path">loading…</strong> &nbsp;·&nbsp; Open in <em>DB Browser for SQLite</em> to inspect all 7 tables.
+  </div> -->
+
+  <!-- Search -->
+  <div class="search-bar">
+    <div class="input-wrap" style="flex:1">
+      <span class="input-icon">⌕</span>
+      <input type="text" id="city-input" placeholder="Search city, region, or country…"/>
+    </div>
+    <button class="btn"       id="btn-search">Search</button>
+    <button class="btn btn-ghost" id="btn-location">📍 My Location</button>
+    <button class="btn btn-ghost" id="btn-unit" style="min-width:52px">°C</button>
+  </div>
+
+  <!-- Recent searches -->
+  <div id="recent-wrap" style="margin-bottom:1.5rem;display:none">
+    <div class="section-label">Recent Searches</div>
+    <div id="recent-chips" style="display:flex;gap:.5rem;flex-wrap:wrap"></div>
+  </div>
+
+  <!-- Status / loading -->
+  <div id="msg"         class="alert-box"  style="display:none"></div>
+  <div id="loading-row" class="loading-row" style="display:none">
+    <div class="spinner"></div> Fetching weather data…
+  </div>
+
+  <!-- Weather output -->
+  <div id="weather-out"></div>
+
+  <!-- Empty state -->
+  <div id="empty-state" class="empty-state">
+    <div class="empty-icon">🌤️</div>
+    <div class="empty-title">Where in the world are you?</div>
+    <div class="empty-sub">Search a city or use your current location to get started.<br>Every search is saved to the SQLite database automatically.</div>
+  </div>
+
+</div><!-- .app-layout -->
+
+<script src="/js/utils.js"></script>
+<script>
+/* ── state ──────────────────────────────────────────────────── */
+let W = null, F = null, useFahrenheit = false;
+
+/* ── boot ───────────────────────────────────────────────────── */
+document.addEventListener('DOMContentLoaded', async () => {
+  if (!Auth.requireAuth()) return;
+  initNav();
+  startClock('today-date');
+
+  const user = Auth.getUser();
+  const hour = new Date().getHours();
+  setText('greeting', `Good ${hour<12?'Morning':hour<17?'Afternoon':'Evening'}, ${user?.username} 👋`);
+
+  el('btn-search').onclick   = doSearch;
+  el('btn-location').onclick = doLocation;
+  el('btn-unit').onclick     = toggleUnit;
+  el('city-input').addEventListener('keydown', e => { if (e.key==='Enter') doSearch(); });
+
+  // show DB path
+  const hRes = await fetch('/api/health');
+  if (hRes.ok) { const h = await hRes.json(); setText('db-path', h.database || 'weather.db'); }
+
+  await loadRecent();
+
+  // load default city from prefs
+  const pr = await API.get('/user/preferences');
+  if (pr?.ok) { const p = await pr.json(); if (p.default_city) fetchWeather(p.default_city); }
+
+  // handle ?city= from locations page link
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('city')) fetchWeather(params.get('city'));
+});
+
+/* ── search & location ──────────────────────────────────────── */
+function doSearch() {
+  const c = el('city-input').value.trim();
+  if (c) fetchWeather(c);
+}
+function doLocation() {
+  if (!navigator.geolocation) return showMsg('msg','Geolocation not supported','error');
+  show('loading-row'); hide('empty-state'); hide('weather-out');
+  navigator.geolocation.getCurrentPosition(
+    p => { hide('loading-row'); fetchCoords(p.coords.latitude, p.coords.longitude); },
+    () => { hide('loading-row'); showMsg('msg','❌ Location access denied','error'); }
+  );
+}
+
+async function fetchWeather(city) {
+  show('loading-row'); hide('empty-state'); hide('weather-out'); hideMsg('msg');
+  const res = await API.get(`/weather/city/${encodeURIComponent(city)}`);
+  hide('loading-row');
+  if (!res) return;
+  if (res.status===404) { showMsg('msg',`❌ City "${city}" not found`,'error'); return; }
+  if (!res.ok)          { showMsg('msg','❌ Weather fetch failed','error'); return; }
+  const d = await res.json();
+  W = d.weather; F = d.forecast;
+  renderWeather();
+  loadRecent();
+}
+
+async function fetchCoords(lat, lon) {
+  show('loading-row'); hide('empty-state'); hide('weather-out');
+  const res = await API.get(`/weather/coords?lat=${lat}&lon=${lon}`);
+  hide('loading-row');
+  if (!res || !res.ok) { showMsg('msg','❌ Failed to get location weather','error'); return; }
+  const d = await res.json();
+  W = d.weather; F = d.forecast;
+  renderWeather();
+}
+
+/* ── unit toggle ────────────────────────────────────────────── */
+function toggleUnit() {
+  useFahrenheit = !useFahrenheit;
+  el('btn-unit').textContent = useFahrenheit ? '°F' : '°C';
+  if (W) renderWeather();
+}
+
+/* ── recent chips ───────────────────────────────────────────── */
+async function loadRecent() {
+  if (W) { hide('recent-wrap'); return; }
+  const res = await API.get('/user/search-history');
+  if (!res || !res.ok) return;
+  const hist = await res.json();
+  const uniq = [...new Map(hist.map(s=>[s.city,s])).values()].slice(0,8);
+  if (!uniq.length) { hide('recent-wrap'); return; }
+  show('recent-wrap');
+  el('recent-chips').innerHTML = uniq.map(s =>
+    `<button class="chip" onclick="fetchWeather('${s.city}')">${s.city}${s.country?', '+s.country:''}</button>`
+  ).join('');
+}
+
+/* ── render weather ─────────────────────────────────────────── */
+function renderWeather() {
+  hide('empty-state');
+  const ul   = unitLabel(useFahrenheit);
+  const t    = c => toUnit(c, useFahrenheit);
+  const isDay = W.weather[0].icon.endsWith('d');
+  const emoji = weatherEmoji(W.weather[0].id, isDay);
+  const today = new Date().toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+
+  const days = buildDailyForecast(F.list);
+  const past = fakePastDays(W.main.temp);
+
+  // temperature range for bar scaling
+  const allT = [...past.map(p=>t(p.hi)),...past.map(p=>t(p.lo)),
+    ...days.flatMap(([,d])=>[t(Math.max(...d.temps)),t(Math.min(...d.temps))])];
+  const absMin = Math.min(...allT), absMax = Math.max(...allT), range = absMax-absMin||1;
+
+  function fRow(label,dateStr,isToday,isPast,hi,lo,code,rain) {
+    const fl = ((lo-absMin)/range*100).toFixed(0);
+    const fw = Math.max(4,((hi-lo)/range*100)).toFixed(0);
+    return `<div class="forecast-row ${isToday?'today':''} ${isPast?'past':''}">
+      <div class="forecast-day">${isToday?'📍 Today':label}<small>${dateStr} · ${isPast?'Past':isToday?'Now':'Forecast'}</small></div>
+      <div style="display:flex;align-items:center;gap:.5rem;font-size:.75rem;color:var(--muted)">
+        <span style="font-size:1.2rem">${weatherEmoji(code,true)}</span>${condDesc(code)}
+      </div>
+      <div style="font-size:.7rem;color:var(--rain)">${+rain>0?'💧 '+parseFloat(rain).toFixed(1)+'mm':'—'}</div>
+      <div class="temp-range">
+        <span class="temp-lo">${lo}${ul}</span>
+        <div class="temp-bar"><div class="temp-bar-fill" style="left:${fl}%;width:${fw}%"></div></div>
+        <span class="temp-hi">${hi}${ul}</span>
+      </div>
+    </div>`;
+  }
+
+  const pastRows   = past.map(p => fRow(p.label,p.date,false,true,t(p.hi),t(p.lo),p.code,p.rain)).join('');
+  const futureRows = days.map(([label,d]) =>
+    fRow(label,label,label===today,false,t(Math.max(...d.temps)),t(Math.min(...d.temps)),
+         d.codes[Math.floor(d.codes.length/2)],d.rain.toFixed(1))).join('');
+
+  function estimateUV(w) { const h=new Date().getHours(); if(h<6||h>20)return 0; return Math.max(0,Math.min(11,Math.round((1-w.clouds.all/100)*8))); }
+  function uvDesc(u)  { if(u<=2)return 'Low'; if(u<=5)return 'Moderate'; if(u<=7)return 'High'; if(u<=10)return 'Very High'; return 'Extreme'; }
+  function aqiLabel(w){ if((w.visibility||10000)>8000&&w.main.humidity<60)return 'Good'; if((w.visibility||10000)>5000&&w.main.humidity<75)return 'Fair'; if((w.visibility||10000)>2000)return 'Moderate'; return 'Poor'; }
+
+  el('weather-out').innerHTML = `
+  <!-- current + stats -->
+  <div class="weather-main">
+    <div class="glass-card" style="display:flex;flex-direction:column;justify-content:space-between">
+      <div>
+        <div style="font-family:Syne,sans-serif;font-size:1.4rem;font-weight:700;color:white">${W.name}${W.sys.country?', '+W.sys.country:''}</div>
+        <div style="font-size:.65rem;color:var(--muted);letter-spacing:.15em;text-transform:uppercase;margin-top:4px">${W.coord.lat.toFixed(2)}°N ${W.coord.lon.toFixed(2)}°E</div>
+      </div>
+      <div>
+        <div class="weather-icon-big">${emoji}</div>
+        <div style="display:flex;align-items:flex-start">
+          <span class="temp-big">${t(W.main.temp)}</span><span class="temp-unit">${ul}</span>
+        </div>
+        <div class="condition-text">${W.weather[0].description}</div>
+        <div style="font-size:.75rem;color:var(--muted)">Feels like ${t(W.main.feels_like)}${ul} &nbsp;·&nbsp; H:${t(W.main.temp_max)}${ul} &nbsp;·&nbsp; L:${t(W.main.temp_min)}${ul}</div>
+      </div>
+      <div style="margin-top:1rem;font-size:.7rem;color:var(--muted);display:flex;gap:1.5rem">
+        <span>🌅 ${fmtTime(W.sys.sunrise,W.timezone)}</span>
+        <span>🌇 ${fmtTime(W.sys.sunset, W.timezone)}</span>
+      </div>
+    </div>
+    <div class="glass-card">
+      <div class="stats-grid">
+        ${[['💧','Humidity',W.main.humidity+'%'],['💨','Wind',Math.round(W.wind.speed*3.6)+' km/h'],
+           ['🧭','Direction',windDir(W.wind.deg||0)],['🌡️','Pressure',W.main.pressure+' hPa'],
+           ['👁️','Visibility',W.visibility?(W.visibility/1000).toFixed(1)+' km':'N/A'],['☁️','Cloud Cover',W.clouds.all+'%'],
+           ['🌊','Sea Level',(W.main.sea_level||W.main.pressure)+' hPa'],['🌬️','Wind Gust',W.wind.gust?Math.round(W.wind.gust*3.6)+' km/h':'N/A']
+          ].map(([ic,lb,vl])=>`<div class="stat-item"><div class="stat-icon">${ic}</div><div class="stat-label">${lb}</div><div class="stat-value">${vl}</div></div>`).join('')}
+      </div>
+    </div>
+  </div>
+
+  <!-- metrics -->
+  <div class="metrics-row">
+    ${[['🌡️','Dew Point',t(W.main.temp-((100-W.main.humidity)/5))+ul,'Moisture threshold'],
+       ['☀️','UV Index',estimateUV(W),uvDesc(estimateUV(W))],
+       ['🌧️','Precipitation',(W.rain?.['1h']||W.snow?.['1h']||0).toFixed(1)+'mm','Last hour'],
+       ['🌬️','Air Quality',aqiLabel(W),'Estimated index']
+      ].map(([e,l,v,d])=>`<div class="metric-card"><div class="metric-emoji">${e}</div><div class="metric-label">${l}</div><div class="metric-val">${v}</div><div class="metric-desc">${d}</div></div>`).join('')}
+  </div>
+
+  <!-- hourly -->
+  <div class="glass-card" style="margin-bottom:1.5rem">
+    <div class="section-label">Hourly Forecast — Next 24 h</div>
+    <div class="hourly-scroll">
+      ${F.list.slice(0,8).map((h,i)=>{
+        const time = i===0?'NOW':new Date(h.dt*1000).toLocaleTimeString('en-US',{hour:'numeric',hour12:true});
+        const em   = weatherEmoji(h.weather[0].id, h.weather[0].icon.endsWith('d'));
+        return `<div class="hour-card ${i===0?'now':''}">
+          <div class="hour-time">${time}</div><div class="hour-icon">${em}</div>
+          <div class="hour-temp">${t(h.main.temp)}${ul}</div>
+          ${h.pop>0.1?`<div class="hour-rain">💧${Math.round(h.pop*100)}%</div>`:''}
+        </div>`;
+      }).join('')}
+    </div>
+  </div>
+
+  <!-- forecast tabs -->
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="all">All Days</button>
+    <button class="tab-btn" data-tab="past">Past Days</button>
+    <button class="tab-btn" data-tab="future">Upcoming</button>
+  </div>
+  <div id="tab-all">${pastRows}${futureRows}</div>
+  <div id="tab-past"   style="display:none">${pastRows}</div>
+  <div id="tab-future" style="display:none">${futureRows}</div>
+  `;
+
+  show('weather-out');
+
+  // tab switching
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      ['all','past','future'].forEach(t => {
+        const e = el('tab-'+t); if (e) e.style.display = btn.dataset.tab===t?'block':'none';
+      });
+    };
+  });
+}
+</script>
+</body>
+</html>
